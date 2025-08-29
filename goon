@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+<title>QuitCorn — nap számláló & naptár</title>
+<style>
+  /* Egyszerű, letisztult megjelenés — nincs külső függőség */
+  :root{
+    --bg:#f7f7f9; --card:#ffffff; --accent:#2b7cff; --muted:#666;
+    --danger:#e03b3b; --ok:#2db34a;
+  }
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;margin:0;background:var(--bg);color:#111}
+  .wrap{max-width:980px;margin:18px auto;padding:12px}
+  header{display:flex;align-items:center;gap:12px}
+  h1{font-size:20px;margin:0}
+  .card{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 1px 3px rgba(0,0,0,.06);margin-top:12px}
+  .top-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .big-counter{font-size:42px;font-weight:700}
+  .muted{color:var(--muted);font-size:13px}
+  button{background:var(--accent);border:none;color:#fff;padding:8px 12px;border-radius:8px;font-weight:600}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid rgba(43,124,255,.12)}
+  button.danger{background:var(--danger)}
+  .row{display:flex;gap:8px;align-items:center}
+  .calendar{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:12px}
+  .day{min-height:56px;border-radius:8px;padding:6px;font-size:12px;background:linear-gradient(180deg,#fff,#fafafa);display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;border:1px solid rgba(0,0,0,.04)}
+  .day.today{outline:3px solid rgba(43,124,255,.12)}
+  .day .dnum{font-weight:700}
+  .day.relapse{background:linear-gradient(180deg,#ffecec,#ffefef);border-color:rgba(224,59,59,.12)}
+  .day.clean{background:linear-gradient(180deg,#eaffef,#f2fff4);border-color:rgba(45,179,74,.12)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap}
+  .stats{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
+  .stat{background:linear-gradient(180deg,#fff,#fbfbff);padding:8px;border-radius:8px;min-width:120px}
+  .modal-back{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:60}
+  .modal{background:#fff;border-radius:12px;padding:14px;max-width:520px;width:94%;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+  .task{padding:10px;border-radius:10px;background:#f4f7ff;margin-top:8px}
+  input[type="number"], input[type="text"], textarea, select{padding:8px;border-radius:8px;border:1px solid #e6e6e9}
+  .small{font-size:13px;padding:6px 8px}
+  .footer{font-size:13px;color:var(--muted);margin-top:12px}
+  .flex-between{display:flex;justify-content:space-between;align-items:center}
+  .importfile{display:none}
+  .mini{font-size:12px;color:var(--muted)}
+  .pill{padding:6px 8px;border-radius:999px;background:#fafafa;border:1px solid rgba(0,0,0,.04)}
+  .center{text-align:center}
+  a.link{color:var(--accent);text-decoration:none;font-weight:600}
+  @media (max-width:520px){
+    .top-row{flex-direction:column;align-items:flex-start}
+    .stats{flex-direction:column}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>QuitCorn — <span class="muted">napok tisztán</span></h1>
+      <div class="mini">Használat: jelöld, ha visszaestél. A számláló automatikusan frissül.</div>
+    </div>
+    <div style="margin-left:auto" class="mini">Offline: működik, adataid helyben maradnak.</div>
+  </header>
+
+  <div class="card top-row">
+    <div style="flex:1">
+      <div class="big-counter" id="daysCounter">0</div>
+      <div class="muted">napja nem volt relapse</div>
+      <div class="stats" style="margin-top:8px">
+        <div class="stat">
+          <div class="muted">Aktuális streak</div>
+          <div id="currentStreak">0</div>
+        </div>
+        <div class="stat">
+          <div class="muted">Leghosszabb streak</div>
+          <div id="longestStreak">0</div>
+        </div>
+        <div class="stat">
+          <div class="muted">Összes relapse</div>
+          <div id="totalRelapses">0</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="width:240px">
+      <div class="controls">
+        <button id="iRelapsed">Megestem (relapse)</button>
+        <button id="markClean" class="ghost">Jelöld ma tisztának</button>
+        <button id="panicBtn" style="background:#6b4cff">Panik</button>
+        <button id="exportBtn" class="ghost">Export</button>
+      </div>
+      <div style="margin-top:8px" class="mini">Véletlen tennivalók, napló és gyors késleltető eszközök a kísértés ellen.</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="flex-between">
+      <div>
+        <button id="prevMonth" class="ghost small">◀</button>
+        <button id="nextMonth" class="ghost small">▶</button>
+        <span style="margin-left:8px;font-weight:700" id="monthLabel"></span>
+      </div>
+      <div>
+        <button id="gotoToday" class="small">Ma</button>
+        <button id="importBtn" class="small ghost">Import</button>
+        <input id="importFile" class="importfile" type="file" accept="application/json" />
+      </div>
+    </div>
+    <div class="muted" style="margin-top:8px">Kattints egy napra a jelöléshez (relapse/clean/üres).</div>
+
+    <div style="margin-top:8px" class="calendar" id="calendar"></div>
+  </div>
+
+  <div class="card">
+    <div class="flex-between">
+      <div>
+        <strong>Segédeszközök</strong>
+      </div>
+      <div class="muted">Gyors eszközök a kísértés átsegítésére</div>
+    </div>
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+      <button id="urgeTimerBtn" class="ghost">Késleltetés (10 min)</button>
+      <button id="quickMathBtn" class="ghost">Gyors fejszámolás</button>
+      <button id="breathingBtn" class="ghost">4-4-4 légzés</button>
+      <button id="callFriendBtn" class="ghost">Felkészítő szöveg barátnak</button>
+    </div>
+    <div id="toolArea" style="margin-top:12px"></div>
+  </div>
+
+  <div class="footer center">
+    Mentés: automatikus helyileg. Használhatod a <strong>Export</strong>-tal mentett JSON-t is (Import).<br>
+    Telepítés iPhone-ra: Safari → Share → Add to Home Screen.
+  </div>
+</div>
+
+<!-- Modal template -->
+<div id="modalRoot" style="display:none"></div>
+
+<script>
+/* ======= APP LOGIC ======= 
+   - Data stored in localStorage under key 'quitcorn_v1'
+   - Model: { relapses: ['YYYY-MM-DD', ...], createdAt: 'YYYY-MM-DD', notes: {...} }
+*/
+(function(){
+  // Utilities
+  const today = () => new Date();
+  const toISO = d => d.toISOString().slice(0,10);
+  const parseISO = s => {
+    const [y,m,d] = s.split('-').map(Number);
+    return new Date(y,m-1,d);
+  };
+  const daysBetween = (a,b) => {
+    const aza = Date.UTC(a.getFullYear(),a.getMonth(),a.getDate());
+    const bzb = Date.UTC(b.getFullYear(),b.getMonth(),b.getDate());
+    return Math.floor((bzb - aza) / (1000*60*60*24));
+  };
+
+  // Storage
+  const STORAGE_KEY = 'quitcorn_v1';
+  let state = loadState();
+
+  // UI refs
+  const daysCounter = document.getElementById('daysCounter');
+  const monthLabel = document.getElementById('monthLabel');
+  const calendarEl = document.getElementById('calendar');
+  const currentStreakEl = document.getElementById('currentStreak');
+  const longestStreakEl = document.getElementById('longestStreak');
+  const totalRelapsesEl = document.getElementById('totalRelapses');
+  const modalRoot = document.getElementById('modalRoot');
+  const toolArea = document.getElementById('toolArea');
+
+  // Calendar month state
+  let viewDate = new Date(); // current month shown
+
+  // Initial render
+  renderAll();
+
+  // Event bindings
+  document.getElementById('iRelapsed').addEventListener('click', ()=>recordRelapse(toISO(today())));
+  document.getElementById('markClean').addEventListener('click', ()=>markDayAs('clean', toISO(today())));
+  document.getElementById('panicBtn').addEventListener('click', openPanicModal);
+  document.getElementById('prevMonth').addEventListener('click', ()=>{ viewDate.setMonth(viewDate.getMonth()-1); renderCalendar(); });
+  document.getElementById('nextMonth').addEventListener('click', ()=>{ viewDate.setMonth(viewDate.getMonth()+1); renderCalendar(); });
+  document.getElementById('gotoToday').addEventListener('click', ()=>{ viewDate = new Date(); renderCalendar(); });
+  document.getElementById('exportBtn').addEventListener('click', exportData);
+  document.getElementById('importBtn').addEventListener('click', ()=>document.getElementById('importFile').click());
+  document.getElementById('importFile').addEventListener('change', handleImport);
+
+  document.getElementById('urgeTimerBtn').addEventListener('click', ()=>startUrgeTimer(10));
+  document.getElementById('quickMathBtn').addEventListener('click', openQuickMath);
+  document.getElementById('breathingBtn').addEventListener('click', openBreathing);
+  document.getElementById('callFriendBtn').addEventListener('click', openCallFriend);
+
+  // Data functions
+  function loadState(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw) return JSON.parse(raw);
+    }catch(e){}
+    const init = { relapses: [], createdAt: toISO(today()), notes: {} };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(init));
+    return init;
+  }
+  function saveState(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+
+  // Marking functions
+  function recordRelapse(dateISO){
+    // push if not exists
+    if(!state.relapses.includes(dateISO)){
+      state.relapses.push(dateISO);
+      state.relapses.sort();
+      saveState();
+      renderAll();
+      toast('Relapse rögzítve: ' + dateISO);
+    } else {
+      toast('Ezen a napon már rögzítve van relapse.');
+    }
+  }
+  function toggleRelapse(dateISO){
+    const i = state.relapses.indexOf(dateISO);
+    if(i>=0){
+      state.relapses.splice(i,1);
+      saveState();
+      renderAll();
+      toast('Relapse törölve: '+dateISO);
+    } else {
+      recordRelapse(dateISO);
+    }
+  }
+  function markDayAs(type, dateISO){
+    if(type==='clean'){
+      // if relapse exists, remove it; otherwise mark nothing (we just ensure it's clean)
+      const i = state.relapses.indexOf(dateISO);
+      if(i>=0){ state.relapses.splice(i,1); saveState(); renderAll(); toast('Nap tisztának jelölve: '+dateISO); }
+      else toast('Ez a nap már tiszta (vagy nincs rögzítve relapse).');
+    }
+  }
+
+  // Rendering
+  function renderAll(){
+    renderStats();
+    renderCalendar();
+  }
+
+  function renderStats(){
+    const lastRelapse = state.relapses.length ? state.relapses[state.relapses.length-1] : null;
+    let daysSince = lastRelapse ? daysBetween(parseISO(lastRelapse), today()) : daysBetween(parseISO(state.createdAt), today());
+    daysCounter.textContent = daysSince;
+    // Current streak: days since last relapse (if none, from createdAt)
+    currentStreakEl.textContent = daysSince;
+    // Longest streak: compute from relapses
+    const longest = computeLongestStreak();
+    longestStreakEl.textContent = longest;
+    totalRelapsesEl.textContent = state.relapses.length;
+  }
+
+  function computeLongestStreak(){
+    // Streaks are intervals between relapses (or from createdAt to first relapse, last relapse to today)
+    const arr = [...state.relapses];
+    const start = parseISO(state.createdAt);
+    if(arr.length===0) return daysBetween(start, today());
+    let best = 0;
+    // first interval:
+    best = Math.max(best, daysBetween(start, parseISO(arr[0])));
+    for(let i=0;i<arr.length-1;i++){
+      const a = parseISO(arr[i]);
+      const b = parseISO(arr[i+1]);
+      best = Math.max(best, daysBetween(a,b));
+    }
+    // last to today
+    best = Math.max(best, daysBetween(parseISO(arr[arr.length-1]), today()));
+    return best;
+  }
+
+  function renderCalendar(){
+    calendarEl.innerHTML = '';
+    const year = viewDate.getFullYear(), month = viewDate.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const startWeekday = firstDay.getDay(); // 0..6 (Sun..Sat)
+    // produce days of grid: we want to show leading empty days for Sunday-start; for nicer UX, let's show Mon..Sun? Keep default Sun start.
+    const daysInMonth = new Date(year, month+1, 0).getDate();
+    monthLabel.textContent = firstDay.toLocaleString('hu-HU', { month:'long', year:'numeric' });
+    // Fill leading blanks
+    for(let i=0;i<startWeekday;i++){
+      const blank = document.createElement('div'); blank.className='day'; blank.style.opacity=.35; calendarEl.appendChild(blank);
+    }
+    for(let d=1; d<=daysInMonth; d++){
+      const date = new Date(year, month, d);
+      const iso = toISO(date);
+      const el = document.createElement('div');
+      el.className = 'day';
+      if(iso === toISO(today())) el.classList.add('today');
+      if(state.relapses.includes(iso)) el.classList.add('relapse');
+      // If not relapse but before today and not in relapses? we leave neutral (user can mark clean)
+      if(!state.relapses.includes(iso) && daysBetween(date, today())>=0){ /* could mark clean style if desired */ }
+      el.innerHTML = `<div class="dnum">${d}</div><div class="muted" style="margin-top:6px;font-size:11px">${iso}</div>`;
+      el.addEventListener('click', ()=>openDayModal(iso));
+      calendarEl.appendChild(el);
+    }
+  }
+
+  // Modals & UI helpers
+  function openDayModal(iso){
+    // modal with options: toggle relapse, set note
+    const modal = makeModal();
+    const html = document.createElement('div');
+    html.innerHTML = `
+      <div style="font-weight:700;margin-bottom:6px">${iso}</div>
+      <div class="muted">Válaszd ki a műveletet</div>
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+        <button id="mToggle" ${state.relapses.includes(iso) ? '' : ''}>${state.relapses.includes(iso) ? 'Relapse törlése' : 'Relapse rögzítése'}</button>
+        <button id="mClean" class="ghost">Jelöld tisztának</button>
+        <button id="mClose" class="small ghost">Bezár</button>
+      </div>
+      <div style="margin-top:10px">
+        <div class="muted">Megjegyzés (opcionális)</div>
+        <textarea id="noteField" rows="3" style="width:100%;margin-top:6px;border-radius:8px">${state.notes[iso] || ''}</textarea>
+        <div style="margin-top:8px;display:flex;gap:8px">
+          <button id="saveNote" class="small">Ment</button>
+          <button id="delNote" class="small ghost">Törlés</button>
+        </div>
+      </div>
+    `;
+    modal.content.appendChild(html);
+
+    modal.root.querySelector('#mToggle').addEventListener('click', ()=>{
+      toggleRelapse(iso); modal.close();
+    });
+    modal.root.querySelector('#mClean').addEventListener('click', ()=>{
+      markDayAs('clean', iso); modal.close();
+    });
+    modal.root.querySelector('#mClose').addEventListener('click', ()=>modal.close());
+    modal.root.querySelector('#saveNote').addEventListener('click', ()=>{
+      const v = modal.root.querySelector('#noteField').value.trim();
+      if(v) state.notes[iso]=v; else delete state.notes[iso];
+      saveState(); toast('Megjegyzés mentve'); modal.close();
+    });
+    modal.root.querySelector('#delNote').addEventListener('click', ()=>{
+      delete state.notes[iso]; saveState(); toast('Megjegyzés törölve'); modal.close();
+    });
+  }
+
+  function makeModal(){
+    modalRoot.style.display='block';
+    modalRoot.innerHTML = '';
+    const back = document.createElement('div'); back.className='modal-back';
+    const box = document.createElement('div'); box.className='modal';
+    back.appendChild(box);
+    modalRoot.appendChild(back);
+    function close(){ modalRoot.style.display='none'; modalRoot.innerHTML=''; }
+    back.addEventListener('click', (e)=>{ if(e.target===back) close(); });
+    return { root:box, content:box, close, back };
+  }
+
+  function toast(msg, ms=1800){
+    const t = document.createElement('div');
+    t.style.position='fixed'; t.style.left='50%'; t.style.transform='translateX(-50%)'; t.style.bottom='40px';
+    t.style.background='rgba(0,0,0,.8)'; t.style.color='#fff'; t.style.padding='10px 14px'; t.style.borderRadius='999px';
+    t.style.zIndex=9999; t.style.fontSize='14px'; t.textContent=msg;
+    document.body.appendChild(t);
+    setTimeout(()=>{ t.style.transition='opacity .3s'; t.style.opacity='0'; setTimeout(()=>t.remove(),300); }, ms);
+  }
+
+  // Panic modal: random tasks + urge timer + quick actions
+  function openPanicModal(){
+    const modal = makeModal();
+    const tasks = [
+      'Végezz 20 könnyű fekvőtámasztást (vagy ami bírod).',
+      '5-4-3-2-1 földelés: sorolj 5 dolgot, amit látsz; 4-et, amit érzel; 3-at, amit hallasz; 2-at, amit szagolsz; 1 dolgot, amit megkóstolnál.',
+      'Hideg vízzel mosd meg az arcod 30 mp-ig.',
+      'Írj le 3 dolgot, amiért hálás vagy ma.',
+      'Telefonálj egy barátnak 2 percre (vagy küldj egy üzenetet).',
+      'Csinálj 3 perc intenzív séta (helyben is jó).',
+      'Oldj meg 3 gyors matematikai feladatot (megadok).',
+      'Hallgass 2 perc zenét, és koncentrálj a hangokra.',
+      'Készíts egy gyors 1 perces videót magadnak, hogy miért csinálod ezt a változást.',
+      'Vedd elő a hűtőt, igyál egy pohár hideg vizet lassan.'
+    ];
+    const pick = ()=>tasks[Math.floor(Math.random()*tasks.length)];
+    const chosen = pick();
+    modal.content.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div style="font-weight:700">Panik eszköz</div><div class="muted">Gyors elterelés</div>
+      </div>
+      <div class="task">${chosen}</div>
+      <div style="margin-top:8px;display:flex;gap:8px">
+        <button id="another">Másik feladat</button>
+        <button id="startDelay" class="ghost">Késleltető indítása (10 perc)</button>
+        <button id="close" class="small ghost">Bezár</button>
+      </div>
+      <div style="margin-top:10px" id="panicExtras"></div>
+    `;
+    modal.root.querySelector('#another').addEventListener('click', ()=>{
+      modal.root.querySelector('.task').textContent = pick();
+    });
+    modal.root.querySelector('#startDelay').addEventListener('click', ()=>{
+      modal.close(); startUrgeTimer(10);
+    });
+    modal.root.querySelector('#close').addEventListener('click', ()=>modal.close());
+  }
+
+  // Urge timer: full-screen overlay with countdown and quick tasks
+  let urgeTimerHandle = null;
+  function startUrgeTimer(minutes=10){
+    if(urgeTimerHandle) { toast('Már fut egy késleltető.'); return; }
+    const seconds = minutes*60;
+    const overlay = document.createElement('div');
+    overlay.style.position='fixed'; overlay.style.inset=0; overlay.style.background='linear-gradient(180deg,rgba(0,0,0,.9),rgba(0,0,0,.85))';
+    overlay.style.display='flex'; overlay.style.flexDirection='column'; overlay.style.alignItems='center'; overlay.style.justifyContent='center';
+    overlay.style.color='#fff'; overlay.style.zIndex=99999;
+    overlay.innerHTML = `
+      <div style="font-size:20px;font-weight:700">Tarts ki még</div>
+      <div id="countdown" style="font-size:48px;margin-top:8px">${formatTime(seconds)}</div>
+      <div style="margin-top:12px;text-align:center;max-width:90%;color:rgba(255,255,255,.85)">Próbálj meg végig csinálni a feladatot, vagy használd a fejszámolást/légzés gombot alul. Ha lejárt, újra megvizsgálhatod a helyzetet.</div>
+      <div style="margin-top:20px;display:flex;gap:8px">
+        <button id="endUrg" class="ghost">Abbahagyom</button>
+        <button id="mathUrg">Fejszámolás</button>
+        <button id="breathUrg" class="ghost">Légzés</button>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    let remaining = seconds;
+    const countdown = overlay.querySelector('#countdown');
+    urgeTimerHandle = setInterval(()=>{
+      remaining--;
+      countdown.textContent = formatTime(remaining);
+      if(remaining<=0){ clearInterval(urgeTimerHandle); urgeTimerHandle=null; overlay.remove(); toast('Késleltetés lejárt — jó munka!'); }
+    },1000);
+    overlay.querySelector('#endUrg').addEventListener('click', ()=>{
+      clearInterval(urgeTimerHandle); urgeTimerHandle=null; overlay.remove(); toast('Késleltetés megszakítva'); 
+    });
+    overlay.querySelector('#mathUrg').addEventListener('click', ()=>{ clearInterval(urgeTimerHandle); urgeTimerHandle=null; overlay.remove(); openQuickMath(); });
+    overlay.querySelector('#breathUrg').addEventListener('click', ()=>{ clearInterval(urgeTimerHandle); urgeTimerHandle=null; overlay.remove(); openBreathing(); });
+  }
+  function formatTime(sec){
+    const m = Math.floor(sec/60), s = sec%60;
+    return `${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`;
+  }
+
+  // Quick math mini-game
+  function openQuickMath(){
+    const modal = makeModal();
+    let score=0, qCount=0;
+    function newQ(){
+      const a = Math.floor(Math.random()*20)+1;
+      const b = Math.floor(Math.random()*20)+1;
+      const op = ['+','-','×'][Math.floor(Math.random()*3)];
+      let ans = op==='+'? a+b: (op==='-'? a-b: a*b);
+      modal.content.querySelector('#qText').textContent = `${a} ${op} ${b} = ?`;
+      modal.content.querySelector('#answer').value='';
+      modal.content.querySelector('#answer').focus();
+      modal.content.querySelector('#check').onclick = ()=>{
+        const val = modal.content.querySelector('#answer').value.trim();
+        if(!val) return;
+        qCount++;
+        if(Number(val)===ans){ score++; modal.content.querySelector('#result').textContent='Helyes!'; }
+        else modal.content.querySelector('#result').textContent = 'Rossz — helyes: '+ans;
+        modal.content.querySelector('#score').textContent = `${score}/${qCount}`;
+        setTimeout(()=>newQ(), 900);
+      };
+    }
+    modal.content.innerHTML = `
+      <div style="font-weight:700">Gyors fejszámolás</div>
+      <div id="qText" style="font-size:22px;margin-top:8px"></div>
+      <div style="margin-top:8px"><input id="answer" type="number" placeholder="Írd be a választ" /></div>
+      <div style="margin-top:8px;display:flex;gap:8px"><button id="check">Ellenőrzés</button><button id="close" class="small ghost">Bezár</button></div>
+      <div style="margin-top:8px" id="result"></div>
+      <div style="margin-top:8px" class="muted">Pontszám: <span id="score">0/0</span></div>
+    `;
+    modal.content.querySelector('#close').addEventListener('click', ()=>modal.close());
+    newQ();
+  }
+
+  // Breathing guide (4-4-4)
+  function openBreathing(){
+    const modal = makeModal();
+    modal.content.innerHTML = `
+      <div style="font-weight:700">4-4-4 légzés (nyugtató)</div>
+      <div class="muted" style="margin-top:6px">Belégzés — tartás — kilégzés (minden 4 másodperc)</div>
+      <div id="bClock" style="font-size:36px;margin-top:12px">00</div>
+      <div style="margin-top:12px;display:flex;gap:8px"><button id="startB">Indítás (3 kör)</button><button id="stopB" class="ghost">Stop</button><button id="closeB" class="small ghost">Bezár</button></div>
+    `;
+    let bHandle=null, phase=0, tick=4, cycles=0, totalCycles=3;
+    function updateText(t){ modal.content.querySelector('#bClock').textContent = String(t).padStart(2,'0'); }
+    modal.content.querySelector('#startB').addEventListener('click', ()=>{
+      if(bHandle) return;
+      phase=0; tick=4; cycles=0; updateText(tick);
+      bHandle = setInterval(()=>{
+        tick--;
+        if(tick<=0){
+          phase++; tick=4;
+          if(phase%3===0) cycles++;
+          if(cycles>=totalCycles){ clearInterval(bHandle); bHandle=null; toast('Kész — remélhetőleg nyugodtabb vagy!'); return; }
+        }
+        updateText(tick);
+      },1000);
+    });
+    modal.content.querySelector('#stopB').addEventListener('click', ()=>{ if(bHandle) clearInterval(bHandle); bHandle=null; });
+    modal.content.querySelector('#closeB').addEventListener('click', ()=>{ if(bHandle) clearInterval(bHandle); bHandle=null; modal.close(); });
+  }
+
+  // Call friend: prepare text snippet
+  function openCallFriend(){
+    const modal = makeModal();
+    modal.content.innerHTML = `
+      <div style="font-weight:700">Felkészítő szöveg barátnak</div>
+      <div class="muted" style="margin-top:6px">Másold be, vagy küldd el gyorsan</div>
+      <textarea id="msg" rows="5" style="width:100%;margin-top:8px;border-radius:8px">Szia! Most szükségem lenne egy gyors beszélgetésre vagy pár perc figyelemre — tudsz most 2 percet szánni rám?</textarea>
+      <div style="margin-top:8px;display:flex;gap:8px"><button id="copyMsg">Másolás</button><button id="close" class="small ghost">Bezár</button></div>
+    `;
+    modal.content.querySelector('#copyMsg').addEventListener('click', ()=>{
+      const txt = modal.content.querySelector('#msg').value;
+      navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(txt).then(()=>toast('Szöveg másolva')) : (prompt('Másold ki:', txt));
+    });
+    modal.content.querySelector('#close').addEventListener('click', ()=>modal.close());
+  }
+
+  // Export / Import
+  function exportData(){
+    const data = JSON.stringify(state, null, 2);
+    const blob = new Blob([data], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href=url; a.download='quitcorn-data.json'; document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+    toast('Export kész — letöltés elindult');
+  }
+  function handleImport(ev){
+    const f = ev.target.files[0];
+    if(!f) return;
+    const reader = new FileReader();
+    reader.onload = function(e){
+      try{
+        const parsed = JSON.parse(e.target.result);
+        if(!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.relapses)) throw new Error('Hibás formátum');
+        // merge or replace? ask? as per instructions: avoid further questions; do safe merge
+        // We'll merge unique relapse dates and keep existing createdAt if earlier.
+        const merged = { ...state };
+        const set = new Set([...merged.relapses, ...parsed.relapses]);
+        merged.relapses = Array.from(set).sort();
+        merged.notes = Object.assign({}, merged.notes, parsed.notes || {});
+        if(parsed.createdAt && parsed.createdAt < merged.createdAt) merged.createdAt = parsed.createdAt;
+        state = merged;
+        saveState();
+        renderAll();
+        toast('Importálás sikeres — adatok egyesítve');
+      }catch(err){
+        alert('Import hiba: ' + err.message);
+      }
+    };
+    reader.readAsText(f);
+    ev.target.value=''; // reset
+  }
+
+  // small utility: show initial hint tooltip
+  if(!localStorage.getItem('quitcorn_seen_hint')){
+    setTimeout(()=>{ toast('Tipp: a Panic / Urge Timer nagyon hasznos a kiszolgáltatott pillanatokban.'); localStorage.setItem('quitcorn_seen_hint','1'); }, 1000);
+  }
+
+})();
+</script>
+</body>
+</html>
